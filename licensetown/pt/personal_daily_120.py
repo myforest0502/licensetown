@@ -35,7 +35,7 @@ def select_personal_120_question_ids(attempts, *, question_ids=None, category_of
     alternative supply within the same quota. The latest *correct* answer
     clears repair priority, but doesn't remove a question permanently.
     """
-    from question_bank import question_ids as all_question_ids, get_category_small, get_question_tag
+    from question_bank import question_ids as all_question_ids, get_category_small, get_question_tag, QuestionBankError
     bank_ids = list(question_ids if question_ids is not None else all_question_ids())
     cat = category_of or get_category_small
     now = as_of or datetime.now(timezone.utc)
@@ -61,7 +61,7 @@ def select_personal_120_question_ids(attempts, *, question_ids=None, category_of
             record = latest.get(q)
             try:
                 provisional = get_question_tag(q).get("tag_status") == "provisional_bulk"
-            except (KeyError, ValueError, TypeError):
+            except (QuestionBankError, KeyError, ValueError, TypeError):
                 provisional = False
             if record is None:
                 return (0, 1 if provisional else 0, 1, datetime.min.replace(tzinfo=timezone.utc), q)
