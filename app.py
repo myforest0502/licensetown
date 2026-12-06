@@ -1009,6 +1009,21 @@ def start_quiz(user_id, session_kind=None, question_count=None, exclude_ids=None
             "小テストを開始するためのユーザーIDがありません。"
         )
 
+    # A verified, explicitly configured learner gets the tailored 120-Q
+    # course when choosing the ordinary recommended LINE study route.
+    # Other learners remain on the unchanged baseline recommendation.
+    if session_kind == "adaptive_daily":
+        import hashlib
+        import os
+        allowed_hashes = {
+            token.strip().lower()
+            for token in os.getenv("LT_PT_PERSONAL_120_USER_HASHES", "").split(",")
+            if token.strip()
+        }
+        if hashlib.sha256(str(user_id).encode("utf-8")).hexdigest() in allowed_hashes:
+            session_kind = "personal_daily_120"
+            question_count = 120
+
     total_question_count = int(question_count or QUIZ_QUESTION_COUNT)
     if total_question_count % QUESTIONS_PER_SET != 0:
         raise ValueError("出題数は1セットの問題数で割り切れる必要があります。")
@@ -1037,15 +1052,28 @@ def start_quiz(user_id, session_kind=None, question_count=None, exclude_ids=None
         # field choice and daily/adaptive routes. Existing in-progress sessions,
         # their pause/resume, scoring and consultation remain unaffected.
         catchup_gate = globals().get("current_user_catchup")
-        if catchup_gate and catchup_gate(user_id, raw_attempts=raw_attempts).get("active"):
+        if (session_kind != "personal_daily_120" and catchup_gate
+                and catchup_gate(user_id, raw_attempts=raw_attempts).get("active")):
             session_kind = "catchup_repair_line"
             total_question_count = 10
             category_small = None
-    if session_kind == "catchup_repair_line":
+    if session_kind == "personal_daily_120":
+        # This explicit private route takes priority over the regular catch-up
+        # gate without changing the learner's outstanding repair queue.
+        from licensetown.pt.personal_daily_120 import select_personal_120_question_ids
+        planned_ids = select_personal_120_question_ids(attempts)
+        all_questions = [get_quiz_question(qid) for qid in planned_ids]
+        total_question_count = len(all_questions)
+    elif session_kind == "catchup_repair_line":
         from licensetown.pt.catchup_mode import select_wrong_question_session
         adaptive_selection_audit = {}
         all_questions = select_wrong_question_session(
             attempts, total_question_count, audit_out=adaptive_selection_audit,
+            **({"foundation_priority": True} if (
+                user_id in parse_node_adaptive_pilot_user_ids(
+                    os.getenv("LT_PT_FOUNDATION_FOCUS_USER_IDS")
+                )
+            ) else {}),
         )
         total_question_count = len(all_questions)
     elif session_kind == "adaptive_daily":
@@ -2499,6 +2527,11 @@ def create_web_recommendation_session(
             from licensetown.pt.catchup_mode import select_wrong_question_session
             questions = select_wrong_question_session(
                 attempts, question_count, audit_out=selection_audit,
+                **({"foundation_priority": True} if (
+                    user_id in parse_node_adaptive_pilot_user_ids(
+                        os.getenv("LT_PT_FOUNDATION_FOCUS_USER_IDS")
+                    )
+                ) else {}),
             )
             question_count = len(questions)
         else:
@@ -4386,6 +4419,34 @@ def handle_text_message(event):
 
     if is_home_command(user_message) or user_message == "中断する":
         return_home(event.reply_token, user_id, interrupt=True)
+        return
+
+    if user_message in {"今日の120問", "120問チャレンジ", "学習：120問"}:
+        import hashlib
+        permitted = {
+            token.strip().lower()
+            for token in os.getenv("LT_PT_PERSONAL_120_USER_HASHES", "").split(",")
+            if token.strip()
+        }
+        user_hash = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()
+        if user_hash not in permitted:
+            reply_to_line(event.reply_token, "この学習コースは現在利用できません。")
+            return
+        # Protect in-progress work. The user may explicitly pause and return
+        # later rather than silently replacing 120 questions mid-session.
+        existing = study_sessions.get(user_id)
+        if existing and existing.get("status") not in {"paused", "quiz_completed", "assessment_completed"}:
+            reply_to_line(event.reply_token, "いまの問題を終えるか「中断する」で保存してから始めてくれ＾＾")
+            return
+        user_modes[user_id] = "study"
+        user_states.pop(user_id, None)
+        quiz_category_selections.pop(user_id, None)
+        start_and_reply_quiz(
+            event.reply_token, user_id,
+            intro_text="今日の120問だ！ 基礎60問＋その他60問。5問ずつ進めよう＾＾",
+            session_kind="personal_daily_120",
+            question_count=120,
+        )
         return
 
     if user_message == "合格への道":

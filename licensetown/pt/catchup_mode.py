@@ -112,7 +112,37 @@ def unresolved_wrong_question_ids(attempts) -> tuple[str, ...]:
     return tuple(q for q, pending in latest.items() if pending and q in playable)
 
 
-def select_wrong_question_session(attempts, question_count=10, *, audit_out=None):
+def prioritize_foundation_repair_ids(outstanding, question_count, category_getter=None):
+    """Balance a learner's pending repair Qs: physiology 40%, anatomy 20%, others 40%.
+
+    This changes selection order only, never the backlog, scoring, answer
+    evidence, or the requirement to clear every last incorrect question.
+    Quotas are best effort: missing categories are filled by other pending Qs.
+    """
+    from question_bank import get_category_small
+
+    get_category = category_getter or get_category_small
+    count = max(0, int(question_count))
+    physiology, anatomy, other = [], [], []
+    for question_id in outstanding:
+        category = get_category(question_id)
+        (physiology if category == 2 else anatomy if category == 1 else other).append(question_id)
+
+    physiology_goal = (count * 4 + 5) // 10
+    anatomy_goal = (count * 2 + 5) // 10
+    anatomy_goal = min(anatomy_goal, count - physiology_goal)
+    picked = physiology[:physiology_goal] + anatomy[:anatomy_goal]
+    picked += other[:max(0, count - len(picked))]
+    chosen = set(picked)
+    # Fill any unused quota without repeating Qs. The remaining pool must
+    # retain the learner's previous order; no question becomes inaccessible.
+    picked += [q for q in outstanding if q not in chosen][:max(0, count - len(picked))]
+    return picked[:count]
+
+
+def select_wrong_question_session(
+    attempts, question_count=10, *, audit_out=None, foundation_priority=False,
+):
     """Only outstanding previously-wrong Qs; NO novel or Node-proxy questions.
 
     A last block may contain fewer than 10. Do not strand a learner because a
@@ -125,7 +155,11 @@ def select_wrong_question_session(attempts, question_count=10, *, audit_out=None
         q for q in unresolved_wrong_question_ids(attempts)
         if q in available
     ]
-    picked = outstanding[:max(0, int(question_count))]
+    picked = (
+        prioritize_foundation_repair_ids(outstanding, question_count)
+        if foundation_priority
+        else outstanding[:max(0, int(question_count))]
+    )
     if not picked:
         raise QuestionAvailabilityError("No pending wrong question remains")
     if audit_out is not None:

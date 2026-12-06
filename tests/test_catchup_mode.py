@@ -299,3 +299,45 @@ def test_catchup_keeps_history_and_consultation_accessible():
     assert ".lt-catchup-only .dashboard-grid .phase12-guidance-preview" in css
     base = Path("templates/goukaku/base.html").read_text(encoding="utf-8")
     assert "20261027-repair-questions1-nonstudy-links-v4" in base
+
+
+def test_foundation_repair_pilot_balances_physiology_anatomy_and_other():
+    # Use category samples without making the test depend on bank ordering.
+    outstanding = [f"Q{i}" for i in range(1, 31)]
+    categories = {f"Q{i}": (2 if i <= 10 else 1 if i <= 20 else 18) for i in range(1, 31)}
+    picked = mode.prioritize_foundation_repair_ids(
+        outstanding, 10, category_getter=categories.__getitem__,
+    )
+    assert len(picked) == len(set(picked)) == 10
+    assert sum(categories[q] == 2 for q in picked) == 4
+    assert sum(categories[q] == 1 for q in picked) == 2
+    assert sum(categories[q] == 18 for q in picked) == 4
+    assert picked[:4] == ["Q1", "Q2", "Q3", "Q4"]
+
+
+def test_foundation_repair_no_supply_is_stranded():
+    outstanding = ["Q1", "Q2", "Q3", "Q4", "Q5"]
+    # All physiology: unused anatomy/other allocations are filled.
+    picked = mode.prioritize_foundation_repair_ids(
+        outstanding, 10, category_getter=lambda _qid: 2,
+    )
+    assert set(picked) == set(outstanding)
+    assert len(picked) == 5
+
+
+def test_foundation_mode_is_opt_in_and_does_not_change_default_repair(monkeypatch):
+    from datetime import datetime, timezone
+    from question_bank import get_category_small
+    t = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    # In default mode retain chronological queue ordering. In foundation
+    # mode prefer a later physiology Q over an older non-foundation Q.
+    ordered = ["Q1", "Q239", "Q313"]
+    assert get_category_small("Q239") == 2
+    assert get_category_small("Q313") == 1
+    attempts = [{"question_id": q, "is_correct": False, "answered_at": t} for q in ordered]
+    assert [q["id"] for q in mode.select_wrong_question_session(attempts, 3)] == ordered
+    focused = [q["id"] for q in mode.select_wrong_question_session(
+        attempts, 3, foundation_priority=True,
+    )]
+    assert set(focused) == set(ordered)
+    assert focused[0] == "Q239"
