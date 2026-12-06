@@ -1014,6 +1014,7 @@ def start_quiz(user_id, session_kind=None, question_count=None, exclude_ids=None
     # Other learners remain on the unchanged baseline recommendation.
     if session_kind == "adaptive_daily":
         import hashlib
+        import os
         allowed_hashes = {
             token.strip().lower()
             for token in os.getenv("LT_PT_PERSONAL_120_USER_HASHES", "").split(",")
