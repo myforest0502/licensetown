@@ -1009,6 +1009,20 @@ def start_quiz(user_id, session_kind=None, question_count=None, exclude_ids=None
             "小テストを開始するためのユーザーIDがありません。"
         )
 
+    # A verified, explicitly configured learner gets the tailored 120-Q
+    # course when choosing the ordinary recommended LINE study route.
+    # Other learners remain on the unchanged baseline recommendation.
+    if session_kind == "adaptive_daily":
+        import hashlib
+        allowed_hashes = {
+            token.strip().lower()
+            for token in os.getenv("LT_PT_PERSONAL_120_USER_HASHES", "").split(",")
+            if token.strip()
+        }
+        if hashlib.sha256(str(user_id).encode("utf-8")).hexdigest() in allowed_hashes:
+            session_kind = "personal_daily_120"
+            question_count = 120
+
     total_question_count = int(question_count or QUIZ_QUESTION_COUNT)
     if total_question_count % QUESTIONS_PER_SET != 0:
         raise ValueError("出題数は1セットの問題数で割り切れる必要があります。")
