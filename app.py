@@ -1046,6 +1046,11 @@ def start_quiz(user_id, session_kind=None, question_count=None, exclude_ids=None
         adaptive_selection_audit = {}
         all_questions = select_wrong_question_session(
             attempts, total_question_count, audit_out=adaptive_selection_audit,
+            **({"foundation_priority": True} if (
+                user_id in parse_node_adaptive_pilot_user_ids(
+                    os.getenv("LT_PT_FOUNDATION_FOCUS_USER_IDS")
+                )
+            ) else {}),
         )
         total_question_count = len(all_questions)
     elif session_kind == "adaptive_daily":
@@ -2499,6 +2504,11 @@ def create_web_recommendation_session(
             from licensetown.pt.catchup_mode import select_wrong_question_session
             questions = select_wrong_question_session(
                 attempts, question_count, audit_out=selection_audit,
+                **({"foundation_priority": True} if (
+                    user_id in parse_node_adaptive_pilot_user_ids(
+                        os.getenv("LT_PT_FOUNDATION_FOCUS_USER_IDS")
+                    )
+                ) else {}),
             )
             question_count = len(questions)
         else:
