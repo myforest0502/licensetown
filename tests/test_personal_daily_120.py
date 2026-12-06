@@ -47,3 +47,27 @@ def test_live_bank_has_sufficient_supply():
     assert sum(get_category_small(q) == 2 for q in selected) == 35
     assert sum(get_category_small(q) == 1 for q in selected) == 25
     assert sum(get_category_small(q) not in (1, 2) for q in selected) == 60
+
+
+def test_opted_in_recommendation_uses_full_120_even_during_catchup(monkeypatch):
+    import hashlib
+    import app as app_module
+    user_id = "local-course-test-learner"
+    monkeypatch.setenv(
+        "LT_PT_PERSONAL_120_USER_HASHES",
+        hashlib.sha256(user_id.encode("utf-8")).hexdigest(),
+    )
+    monkeypatch.setattr(app_module, "get_question_attempts", lambda _user: [])
+    monkeypatch.setattr(app_module, "current_user_catchup", lambda *_a, **_k: {"active": True})
+    app_module.user_modes[user_id] = "study"
+    messages = app_module.start_quiz(user_id, session_kind="adaptive_daily", question_count=30)
+    session = app_module.study_sessions.pop(user_id)
+    assert messages
+    assert session["session_kind"] == "personal_daily_120"
+    assert session["question_count"] == 120
+    assert session["total_sets"] == 24
+    from question_bank import get_category_small
+    categories = [get_category_small(item["id"]) for item in session["all_questions"]]
+    assert sum(c == 2 for c in categories) == 35
+    assert sum(c == 1 for c in categories) == 25
+    assert sum(c not in (1, 2) for c in categories) == 60
